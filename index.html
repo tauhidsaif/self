@@ -682,6 +682,21 @@ button:focus-visible, input:focus-visible, #occupation:focus-visible, .date-disp
   .canvas-frame { padding: 7px; }
 }
 
+
+/* Compact form and optional screenshot import */
+.import-heading { display:flex; align-items:center; justify-content:space-between; gap:8px; margin:0 0 16px; }
+.import-heading .panel-intro { margin:0; }
+#importShot { flex:none; border:1px solid #d9e2ef; background:#f4f7fc; color:#285bb8; border-radius:8px; padding:6px 10px; font:600 12px Hind,sans-serif; cursor:pointer; }
+#importShot:disabled { opacity:.6; cursor:wait; }
+#importReview { margin-bottom:12px; padding:12px; border:1px solid #d9e2ef; border-radius:10px; background:#f8faff; font-size:13px; }
+#importReview[hidden] { display:none; }
+#importReview label { display:flex; align-items:center; gap:7px; margin:5px 0; overflow-wrap:anywhere; }
+#importReview button { margin:8px 8px 0 0; padding:6px 12px; border-radius:7px; cursor:pointer; }
+#importStatus { font-size:12px; color:#52657f; margin:0 0 8px; }
+#importStatus:empty { display:none; }
+@media (min-width:1051px) { body { padding:16px; } .container { gap:18px; } .left-panel { padding:20px; max-height:calc(100vh - 32px); } .right-panel { padding:20px; top:16px; } .form-group { margin-bottom:8px; } .form-columns { gap:4px 12px; } .left-panel label { margin-bottom:4px; } .left-panel input[type=text], .left-panel input[type=number], .left-panel input[type=file], #occupation, .date-display { min-height:39px; padding:7px 10px; } .hint { margin-top:7px; } }
+@media (max-width:600px) { .import-heading { align-items:flex-start; } }
+
 </style>
 </head>
 
@@ -691,7 +706,14 @@ button:focus-visible, input:focus-visible, #occupation:focus-visible, .date-disp
   <!-- LEFT PANEL - INPUTS -->
   <div class="left-panel">
     <h2>स्वप्रमाणित घोषणा पत्र</h2>
-    <p class="panel-intro">अपनी जानकारी भरें — आपका घोषणा पत्र साथ-साथ तैयार होगा।</p>
+    <div class="import-heading"><p class="panel-intro">अपनी जानकारी भरें — आपका घोषणा पत्र साथ-साथ तैयार होगा।</p><button id="importShot" type="button" title="eDistrict स्क्रीनशॉट से जानकारी पढ़ें">▧ स्क्रीनशॉट</button></div>
+    <input id="shotFile" type="file" accept="image/*" hidden>
+    <p id="importStatus" role="status" aria-live="polite"></p>
+    <div id="importReview" hidden>
+      <strong>पहचानी गई जानकारी — जांचकर भरें</strong>
+      <div id="importFields"></div>
+      <button id="applyShot" type="button">जानकारी भरें</button><button id="cancelShot" type="button">रद्द करें</button>
+    </div>
 
     <div class="form-columns">
       <div class="form-group">
@@ -1417,6 +1439,88 @@ document.addEventListener("keydown", function (event) {
     showMessage("पूर्वावलोकन अपडेट हो गया।");
   }
 });
+
+
+/* Screenshot OCR runs in the browser; no applicant image is uploaded. */
+function parseScreenshot(raw) {
+  const lines = raw.normalize("NFC").split(/\r?\n/).map(s=>s.replace(/[|]/g," ").trim()).filter(Boolean);
+  const rules = [
+    ["father",/^(?:पिता(?:\s*\/\s*पति)?\s*का\s*नाम|पति\s*का\s*नाम|father(?:'s)?\s*name)\s*[:\-]?\s*/i],
+    ["name",/^(?:आवेदक\s*का\s*नाम|पूरा\s*नाम|नाम|applicant\s*name|name)\s*[:\-]?\s*/i],
+    ["house",/^(?:मकान\s*न[ंम्]*ब[र]?|मकान\s*नंबर|मकान\s*नम्बर|house\s*(?:no\.?|number))\s*[:\-]?\s*/i],
+    ["village",/^(?:ग्राम|village)\s*[:\-]?\s*/i],
+    ["locality",/^(?:मोहल्ला\s*\/?\s*पोस्ट|मोहल्ला|locality|post)\s*[:\-]?\s*/i],
+    ["tehsil",/^(?:तहसील|tehsil)\s*[:\-]?\s*/i],
+    ["district",/^(?:जनपद|जिला|district)\s*[:\-]?\s*/i],
+    ["permanent",/^(?:स्थायी\s*पता|permanent\s*address)\s*[:\-]?\s*/i],
+    ["birthYear",/^(?:जन्म\s*(?:वर्ष|तिथि|दिनांक)|date\s*of\s*birth|birth\s*year|dob)\s*[:\-]?\s*/i]
+  ];
+  const other=/^(?:माता\s*का\s*नाम|मोबाइल|आवेदन|वर्तमान\s*पता|श्रेणी|प्रमाण\s*पत्र|संलग्न|mother|mobile|application)/i;
+  const isLabel=s=>other.test(s)||rules.some(r=>r[1].test(s));
+  const found={};
+  for(let i=0;i<lines.length;i++){
+    for(const [key,re] of rules){
+      if(!re.test(lines[i])) continue;
+      let val=lines[i].replace(re,"").trim();
+      if(!val && lines[i+1] && !isLabel(lines[i+1])) val=lines[i+1];
+      if(val && !found[key]) found[key]=val;
+      break;
+    }
+  }
+  const out={};
+  if(found.name) out.name=found.name.split(/\s*\/\s*/)[0].trim();
+  if(found.father) out.father=found.father;
+  const address=[found.house,found.village,found.locality].filter(Boolean);
+  if(address.length) out.address=address.join(", ");
+  else if(found.permanent) out.address=found.permanent;
+  if(found.tehsil||found.district) out.tehsil=[found.tehsil,found.district].filter(Boolean).join(", ");
+  if(found.district) out.place=found.district;
+  const y=found.birthYear?.match(/\b(?:19\d{2}|20\d{2})\b/);
+  if(y && +y[0]<=new Date().getFullYear()) out.birthYear=y[0];
+  return out;
+}
+const shotButton=document.getElementById("importShot"), shotFile=document.getElementById("shotFile"), shotStatus=document.getElementById("importStatus"), shotReview=document.getElementById("importReview"), shotFields=document.getElementById("importFields");
+let ocrLoader;
+function loadOCR(){
+  if(window.Tesseract) return Promise.resolve();
+  if(!ocrLoader) ocrLoader=new Promise((resolve,reject)=>{
+    const script=document.createElement("script");
+    script.src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js";
+    script.onload=resolve;
+    script.onerror=()=>{ocrLoader=null;script.remove();reject(new Error("OCR load failed"));};
+    document.head.appendChild(script);
+  });
+  return ocrLoader;
+}
+shotButton.addEventListener("click",()=>shotFile.click());
+shotFile.addEventListener("change",async()=>{
+  const file=shotFile.files?.[0]; shotFile.value="";
+  if(!file) return;
+  shotButton.disabled=true; shotReview.hidden=true; shotFields.replaceChildren();
+  shotStatus.textContent="स्क्रीनशॉट पढ़ने की तैयारी…";
+  let worker;
+  try{
+    await loadOCR();
+    worker=await Tesseract.createWorker("hin+eng",1,{logger:m=>{if(m.status==="recognizing text") shotStatus.textContent="जानकारी पढ़ रहे हैं… "+Math.round(m.progress*100)+"%";}});
+    const result=await worker.recognize(file);
+    const values=parseScreenshot(result.data.text);
+    const labels={name:"पूरा नाम",father:"पिता/पति",address:"पता",tehsil:"तहसील और जिला",place:"स्थान",birthYear:"जन्म वर्ष"};
+    for(const [id,value] of Object.entries(values)){
+      const label=document.createElement("label"), check=document.createElement("input");
+      check.type="checkbox"; check.dataset.field=id; check.dataset.value=value;
+      check.checked=!document.getElementById(id).value.trim();
+      label.append(check,document.createTextNode(labels[id]+": "+value));shotFields.append(label);
+    }
+    shotReview.hidden=!shotFields.children.length;
+    shotStatus.textContent=shotReview.hidden?"जानकारी नहीं मिली। साफ स्क्रीनशॉट चुनें या स्वयं भरें।":"जानकारी जांचें। पहले से भरे फ़ील्ड अपने-आप नहीं बदलेंगे।";
+  }catch(e){shotStatus.textContent="स्क्रीनशॉट नहीं पढ़ सके। इंटरनेट जांचें या स्वयं जानकारी भरें।";}
+  finally{if(worker) await worker.terminate().catch(()=>{});shotButton.disabled=false;}
+});
+document.getElementById("applyShot").addEventListener("click",()=>{
+  for(const check of shotFields.querySelectorAll("input:checked")) document.getElementById(check.dataset.field).value=check.dataset.value;
+  shotReview.hidden=true;shotFields.replaceChildren();generate();queueDraftSave();shotStatus.textContent="जानकारी भर दी गई। कृपया वर्तनी जांचें।";
+});
+document.getElementById("cancelShot").addEventListener("click",()=>{shotReview.hidden=true;shotFields.replaceChildren();shotStatus.textContent="";});
 
 window.addEventListener("load", function () {
   const yearInput = document.getElementById("birthYear");
