@@ -81,7 +81,7 @@ label {
 }
 
 input[type="text"],
-input[type="number"] {
+input[type="number"], #occupation {
   width: 100%;
   padding: 10px 12px;
   border: 1px solid #d1d5db;
@@ -93,12 +93,12 @@ input[type="number"] {
 }
 
 input[type="text"]:hover,
-input[type="number"]:hover {
+input[type="number"]:hover, #occupation:hover {
   border-color: #b3b9c3;
 }
 
 input[type="text"]:focus,
-input[type="number"]:focus {
+input[type="number"]:focus, #occupation:focus {
   outline: none;
   border-color: #2c3e50;
   box-shadow: 0 0 0 3px rgba(44, 62, 80, 0.1);
@@ -392,11 +392,11 @@ h2 { font-size: 19px; margin-bottom: 22px; letter-spacing: -.35px; }
 .form-columns { gap: 4px 14px; }
 .form-group { margin-bottom: 14px; min-width: 0; }
 label { color: #334155; font-size: 12px; letter-spacing: 0; }
-input[type="text"], input[type="number"], input[type="file"] {
+input[type="text"], input[type="number"], input[type="file"], #occupation {
   min-height: 42px; border: 1px solid #cbd5e1; border-radius: 9px; padding: 10px 12px;
   background: #fff; font-size: 14px;
 }
-input[type="text"]:focus, input[type="number"]:focus { border-color: #2563eb; box-shadow: 0 0 0 3px rgba(37, 99, 235, .12); }
+input[type="text"]:focus, input[type="number"]:focus, #occupation:focus { border-color: #2563eb; box-shadow: 0 0 0 3px rgba(37, 99, 235, .12); }
 .date-display { min-height: 42px; border: 1px solid #cbd5e1; border-radius: 9px; padding: 12px; }
 .calendar-popup { border-radius: 12px; box-shadow: 0 18px 45px rgba(15,23,42,.18); }
 .calendar-header button { flex: 0 0 auto; border-radius: 8px; }
@@ -405,7 +405,7 @@ input[type="text"]:focus, input[type="number"]:focus { border-color: #2563eb; bo
 .button-group { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
 .button-group button { min-width: 0; padding: 8px 4px; font-size: 11px; white-space: nowrap; }
 button { min-height: 42px; border-radius: 9px; font-size: 13px; letter-spacing: 0; }
-button:focus-visible, input:focus-visible, .date-display:focus-visible { outline: 3px solid rgba(37,99,235,.25); outline-offset: 2px; }
+button:focus-visible, input:focus-visible, #occupation:focus-visible, .date-display:focus-visible { outline: 3px solid rgba(37,99,235,.25); outline-offset: 2px; }
 .button-group button:first-child { background: #1d4ed8; }
 .button-group button:first-child:hover { background: #1e40af; }
 .button-group .secondary { background: #e8edf5; color: #263449; }
@@ -523,7 +523,7 @@ label {
   font-weight: 600;
   margin-bottom: 7px;
 }
-input[type="text"], input[type="number"], input[type="file"] {
+input[type="text"], input[type="number"], input[type="file"], #occupation {
   width: 100%;
   min-height: 45px;
   border: 1px solid #d9e2ef;
@@ -536,11 +536,11 @@ input[type="text"], input[type="number"], input[type="file"] {
 }
 input[type="file"] { padding: 9px 10px; color: #64748b; }
 input[type="text"]::placeholder, input[type="number"]::placeholder { color: #9aa8bb; }
-input[type="text"]:hover, input[type="number"]:hover, input[type="file"]:hover {
+input[type="text"]:hover, input[type="number"]:hover, input[type="file"]:hover, #occupation:hover {
   border-color: #b9c9df;
   background: #fff;
 }
-input[type="text"]:focus, input[type="number"]:focus {
+input[type="text"]:focus, input[type="number"]:focus, #occupation:focus {
   outline: 0;
   border-color: #5685d4;
   background: #fff;
@@ -659,7 +659,7 @@ canvas {
   margin-top: 13px;
   background: #f8fafc;
 }
-button:focus-visible, input:focus-visible, .date-display:focus-visible {
+button:focus-visible, input:focus-visible, #occupation:focus-visible, .date-display:focus-visible {
   outline: 3px solid rgba(49, 101, 190, .22);
   outline-offset: 2px;
 }
@@ -713,7 +713,12 @@ button:focus-visible, input:focus-visible, .date-display:focus-visible {
 
       <div class="form-group">
         <label>व्यवसाय</label>
-        <input id="occupation" type="text" placeholder="व्यवसाय दर्ज करें">
+        <select id="occupation" aria-label="व्यवसाय">
+          <option value="">व्यवसाय चुनें</option>
+          <option value="छात्र">छात्र</option>
+          <option value="छात्रा">छात्रा</option>
+          <option value="मजदूरी">मजदूरी</option>
+        </select>
       </div>
 
       <div class="form-group">
@@ -1167,7 +1172,13 @@ function restoreDraft() {
     const draft = JSON.parse(raw);
     if (!draft || !draft.fields) return false;
     FIELD_IDS.forEach(function (id) {
-      if (typeof draft.fields[id] === "string") document.getElementById(id).value = draft.fields[id];
+      if (typeof draft.fields[id] === "string") {
+        const field = document.getElementById(id);
+        if (id === "occupation" && draft.fields[id] && !Array.from(field.options).some(option => option.value === draft.fields[id])) {
+          field.add(new Option(draft.fields[id], draft.fields[id]));
+        }
+        field.value = draft.fields[id];
+      }
     });
     if (draft.selectedDate) {
       const parsed = new Date(draft.selectedDate);
