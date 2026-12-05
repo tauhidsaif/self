@@ -1443,7 +1443,7 @@ document.addEventListener("keydown", function (event) {
 
 /* Screenshot OCR runs in the browser; no applicant image is uploaded. */
 function parseScreenshot(raw) {
-  const lines = raw.normalize("NFC").split(/\r?\n/).map(s=>s.replace(/[|]/g," ").trim()).filter(Boolean);
+  const lines = raw.normalize("NFC").split(/\r?\n/).map(s=>s.replace(/^[\s|।:;_\-]+/g,"").replace(/[|]/g," ").trim()).filter(Boolean);
   const rules = [
     ["father",/^(?:पिता(?:\s*\/\s*पति)?\s*का\s*नाम|पति\s*का\s*नाम|father(?:'s)?\s*name)\s*[:\-]?\s*/i],
     ["name",/^(?:आवेदक\s*का\s*नाम|पूरा\s*नाम|नाम|applicant\s*name|name)\s*[:\-]?\s*/i],
@@ -1479,6 +1479,58 @@ function parseScreenshot(raw) {
   if(y && +y[0]<=new Date().getFullYear()) out.birthYear=y[0];
   return out;
 }
+
+/* Detect ruled eDistrict tables, then OCR each row without the borders. */
+async function readDistrictTable(file,worker) {
+  const bitmap=await createImageBitmap(file);
+  const cv=document.createElement("canvas");cv.width=bitmap.width;cv.height=bitmap.height;
+  const ctx=cv.getContext("2d",{willReadFrequently:true});ctx.drawImage(bitmap,0,0);bitmap.close();
+  const w=cv.width,h=cv.height,p=ctx.getImageData(0,0,w,h).data;
+  const dark=(x,y)=>{const k=(y*w+x)*4;return p[k]<105&&p[k+1]<105&&p[k+2]<105;};
+  const runs=[];
+  for(let y=0;y<h;y++){
+    let start=-1,best=0,left=0;
+    for(let x=0;x<=w;x++){
+      if(x<w&&dark(x,y)){if(start<0)start=x;}
+      else if(start>=0){if(x-start>best){best=x-start;left=start;}start=-1;}
+    }
+    if(best>w*.5)runs.push({y,l:left,r:left+best});
+  }
+  const lines=[];
+  for(const line of runs){if(lines.length&&line.y-lines[lines.length-1].y<=2)lines[lines.length-1]=line;else lines.push(line);}
+  if(lines.length<5)return {};
+  const widths=lines.map(l=>l.r-l.l).sort((a,b)=>a-b), median=widths[Math.floor(widths.length/2)];
+  const rows=lines.filter(l=>Math.abs(l.r-l.l-median)<w*.07);
+  if(rows.length<5)return {};
+  const l=Math.round(rows.reduce((s,r)=>s+r.l,0)/rows.length),r=Math.round(rows.reduce((s,r)=>s+r.r,0)/rows.length);
+  let split=0,score=0;
+  for(let x=Math.round(l+(r-l)*.28);x<l+(r-l)*.72;x++){
+    let count=0;for(let y=rows[0].y;y<rows[rows.length-1].y;y++)if(dark(x,y))count++;
+    if(count>score){score=count;split=x;}
+  }
+  if(score<(rows[rows.length-1].y-rows[0].y)*.55)return {};
+  const candidates=rows.slice(0,-1).map((a,i)=>[a.y,rows[i+1].y]).filter(([a,b])=>b-a>=14&&b-a<=Math.max(85,h*.085));
+  if(!candidates.length)return {};
+  // Stack cropped cells on one white image, preserving the original row alignment.
+  const scale=2, pitch=Math.ceil(Math.max(...candidates.map(([a,b])=>b-a))*scale)+18;
+  async function column(x1,x2){
+    const strip=document.createElement("canvas");strip.width=(x2-x1)*scale;strip.height=pitch*candidates.length;
+    const s=strip.getContext("2d");s.fillStyle="#fff";s.fillRect(0,0,strip.width,strip.height);
+    candidates.forEach(([a,b],i)=>s.drawImage(cv,x1,a+3,x2-x1,b-a-6,0,i*pitch+8,(x2-x1)*scale,(b-a-6)*scale));
+    await worker.setParameters({tessedit_pageseg_mode:"6",preserve_interword_spaces:"1"});
+    const result=await worker.recognize(strip);
+    const grouped=Array(candidates.length).fill("");
+    for(const line of result.data.lines||[]){
+      const i=Math.floor((line.bbox.y0+line.bbox.y1)/2/pitch);
+      if(i>=0&&i<grouped.length)grouped[i]+=" "+line.text.trim();
+    }
+    return grouped.map(s=>s.trim());
+  }
+  const labels=await column(l+5,split-5),values=await column(split+5,r-5);
+  const combined=labels.map((label,i)=>label+" "+values[i]).join("\n");
+  return parseScreenshot(combined);
+}
+
 const shotButton=document.getElementById("importShot"), shotFile=document.getElementById("shotFile"), shotStatus=document.getElementById("importStatus"), shotReview=document.getElementById("importReview"), shotFields=document.getElementById("importFields");
 let ocrLoader;
 function loadOCR(){
@@ -1502,8 +1554,13 @@ shotFile.addEventListener("change",async()=>{
   try{
     await loadOCR();
     worker=await Tesseract.createWorker("hin+eng",1,{logger:m=>{if(m.status==="recognizing text") shotStatus.textContent="जानकारी पढ़ रहे हैं… "+Math.round(m.progress*100)+"%";}});
-    const result=await worker.recognize(file);
-    const values=parseScreenshot(result.data.text);
+    let values={};
+    try { values=await readDistrictTable(file,worker); } catch(e) { console.warn("Table recognition fallback",e); }
+    if(!values.name || !values.father || !values.address){
+      await worker.setParameters({tessedit_pageseg_mode:"11"});
+      const result=await worker.recognize(file);
+      values={...parseScreenshot(result.data.text),...values};
+    }
     const labels={name:"पूरा नाम",father:"पिता/पति",address:"पता",tehsil:"तहसील और जिला",place:"स्थान",birthYear:"जन्म वर्ष"};
     for(const [id,value] of Object.entries(values)){
       const label=document.createElement("label"), check=document.createElement("input");
